@@ -137,6 +137,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DocumentEntity
+import com.example.data.DocumentSummary
+import com.example.data.toSummary
 import com.example.data.DailyWorkspaceItemEntity
 import com.example.data.HabitEntity
 import com.example.data.InsightEntity
@@ -161,6 +163,7 @@ import com.example.ui.glass.LiquidGlassSurface
 import com.example.ui.glass.LiquidGroupedDivider
 import com.example.ui.glass.LiquidIconOrb
 import com.example.ui.glass.LiquidInsetGroupedSection
+import com.example.ui.glass.liquidGroupedItems
 import com.example.ui.glass.LiquidPushContainer
 import com.example.ui.glass.LiquidSecondaryBackdropSurface
 import com.example.ui.glass.LiquidSegmentedControl
@@ -203,8 +206,54 @@ private data class DomainEditorTarget(
 )
 
 private sealed interface LibraryDeletionTarget {
-    data class Document(val value: DocumentEntity) : LibraryDeletionTarget
+    data class Document(val value: DocumentSummary) : LibraryDeletionTarget
     data class Insight(val value: InsightEntity) : LibraryDeletionTarget
+}
+
+@Composable
+fun TodayWorkspaceScreenLite(
+    viewModel: LifeOSViewModel,
+    documentSummaries: List<DocumentSummary>,
+    tasks: List<LearningTaskEntity>,
+    onDocIdClick: (Int) -> Unit,
+    onSettingsClick: () -> Unit,
+    onImportClick: () -> Unit,
+    onOpenReview: () -> Unit,
+    onOpenQuickCapture: (QuickCaptureMode) -> Unit = {},
+    onMindMapVisibilityChange: (Boolean) -> Unit = {}
+) {
+    // 将轻量 DocumentSummary 投影为仅含 120 字预览的壳对象，避免顶层把几万字正文常驻内存
+    val lightweightDocs = remember(documentSummaries) {
+        documentSummaries.map { s ->
+            DocumentEntity(
+                id = s.id,
+                title = s.title,
+                content = s.contentPreview,
+                summary = s.summary,
+                domains = s.domains,
+                cognitiveLevel = s.cognitiveLevel,
+                isFlashNote = s.isFlashNote,
+                createdAt = s.createdAt,
+                mdPath = s.mdPath,
+                sourceLabel = s.sourceLabel,
+                status = s.status,
+                primaryDomainId = s.primaryDomainId,
+                secondaryDomainIds = s.secondaryDomainIds,
+                sourceAttachmentPath = s.sourceAttachmentPath
+            )
+        }
+    }
+    TodayWorkspaceScreen(
+        viewModel = viewModel,
+        documents = lightweightDocs,
+        tasks = tasks,
+        onDocClick = { doc -> onDocIdClick(doc.id) },
+        onSettingsClick = onSettingsClick,
+        onImportClick = onImportClick,
+        onOpenReview = onOpenReview,
+        onOpenQuickCapture = onOpenQuickCapture,
+        onMindMapVisibilityChange = onMindMapVisibilityChange
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -616,12 +665,12 @@ fun TodayWorkspaceScreen(
 @Composable
 fun LibraryWorkspaceScreen(
     viewModel: LifeOSViewModel,
-    onDocClick: (DocumentEntity) -> Unit,
+    onDocClick: (Int) -> Unit,
     onImportClick: () -> Unit,
     onAddInsightClick: () -> Unit,
     onOpenActions: () -> Unit
 ) {
-    val documents by viewModel.documents.collectAsStateWithLifecycle()
+    val documents by viewModel.documentSummaries.collectAsStateWithLifecycle()
     val filteredInsights by viewModel.filteredInsights.collectAsStateWithLifecycle()
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedDomain by viewModel.selectedDomain.collectAsStateWithLifecycle()
@@ -640,9 +689,20 @@ fun LibraryWorkspaceScreen(
     val vaultPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(viewModel::connectVault)
     }
+    val docById = remember(documents) { documents.associateBy { it.id } }
+    val flashNoteCount = remember(documents) { documents.count { it.isFlashNote } }
+    val noteDocCount = remember(documents) { documents.size - flashNoteCount }
+    val dailyInsightMap = remember(dailyItems) {
+        dailyItems.asSequence()
+            .filter { it.itemType == "insight" }
+            .associateBy { it.itemId }
+    }
     val visibleDocs = remember(documents, query, selectedDomain, folder) {
         documents.filter { doc ->
-            val queryMatches = query.isBlank() || doc.title.contains(query, true) || doc.content.contains(query, true)
+            val queryMatches = query.isBlank() ||
+                doc.title.contains(query, true) ||
+                doc.summary.contains(query, true) ||
+                doc.contentPreview.contains(query, true)
             val domainMatches = selectedDomain == "All" ||
                 doc.primaryDomainId == selectedDomain ||
                 doc.secondaryDomainIds.toDomainIdList().contains(selectedDomain) ||
@@ -724,20 +784,20 @@ fun LibraryWorkspaceScreen(
                             .clipToBounds()
                     ) {
                         if (mode == 2) {
-                            StructuredMindMapScreen(viewModel = viewModel, onDocClick = onDocClick)
+                            StructuredMindMapScreen(viewModel = viewModel, onDocClick = { onDocClick(it.id) })
                         } else {
-                            ConceptMapScreen(viewModel = viewModel, onDocClick = onDocClick)
+                            ConceptMapScreen(viewModel = viewModel, onDocClick = { onDocClick(it.id) })
                         }
                     }
                 } else {
-                    WorkspaceLazyColumn(Modifier.weight(1f), topPadding = 4.dp) {
-                        item {
+                    WorkspaceLazyColumn(Modifier.weight(1f), topPadding = 4.dp, spacedItems = false) {
+                        item(key = "lib_search", contentType = "search") {
                             LiquidGlassSurface(
-                                modifier = Modifier.fillMaxWidth().testTag("knowledge_search"),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("knowledge_search"),
                                 cornerRadius = 22.dp,
                                 padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 tintColor = Color(0xB8FFFFFF),
-                                enableLiveRefraction = true
+                                enableLiveRefraction = false
                             ) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Search, contentDescription = null, tint = MutedColor, modifier = Modifier.size(19.dp))
@@ -770,11 +830,14 @@ fun LibraryWorkspaceScreen(
                         when (mode) {
                             0 -> {
                                 if (folder == null && query.isBlank()) {
-                                    item {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    item(key = "lib_folders", contentType = "folders") {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
                                             BentoFolderTile(
                                                 title = "收件箱",
-                                                count = documents.count { it.isFlashNote },
+                                                count = flashNoteCount,
                                                 subtitle = "闪念与灵感",
                                                 icon = Icons.Default.Folder,
                                                 tint = AccentColor,
@@ -783,7 +846,7 @@ fun LibraryWorkspaceScreen(
                                             )
                                             BentoFolderTile(
                                                 title = "知识笔记",
-                                                count = documents.count { !it.isFlashNote },
+                                                count = noteDocCount,
                                                 subtitle = "Markdown 文档",
                                                 icon = Icons.AutoMirrored.Filled.MenuBook,
                                                 tint = SignalBlue,
@@ -793,8 +856,11 @@ fun LibraryWorkspaceScreen(
                                         }
                                     }
                                 } else if (folder != null) {
-                                    item {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                    item(key = "lib_folder_back", contentType = "folder_back") {
+                                        Row(
+                                            modifier = Modifier.padding(bottom = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             PrototypeIconButton(onClick = { folder = null }, contentDescription = "返回目录", modifier = Modifier.padding(end = 10.dp)) {
                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
@@ -803,83 +869,84 @@ fun LibraryWorkspaceScreen(
                                     }
                                 }
                                 if (visibleDocs.isEmpty()) {
-                                    item { QuietEmptyRow("这里还没有 Markdown", "点击右下角悬浮 + 按钮快速记录或导入文档。") }
+                                    item(key = "lib_docs_empty", contentType = "empty") {
+                                        QuietEmptyRow("这里还没有 Markdown", "点击右下角悬浮 + 按钮快速记录或导入文档。")
+                                    }
                                 } else {
-                                    item {
-                                        LiquidInsetGroupedSection(
-                                            title = if (folder == null) "最近更新" else null,
-                                            trailingAction = if (folder == null) {
-                                                {
-                                                    Text(
-                                                        text = "${visibleDocs.size} 篇",
-                                                        color = MutedColor,
-                                                        fontSize = 13.sp
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            }
-                                        ) {
-                                            visibleDocs.forEachIndexed { index, doc ->
-                                                MarkdownRow(
-                                                    doc = doc,
-                                                    onClick = { onDocClick(doc) },
-                                                    onLongClick = { deletionTarget = LibraryDeletionTarget.Document(doc) }
+                                    liquidGroupedItems(
+                                        items = visibleDocs,
+                                        sectionKey = "lib_docs",
+                                        itemKey = { it.id },
+                                        contentType = "markdown_row",
+                                        title = if (folder == null) "最近更新" else null,
+                                        trailingAction = if (folder == null) {
+                                            {
+                                                Text(
+                                                    text = "${visibleDocs.size} 篇",
+                                                    color = MutedColor,
+                                                    fontSize = 13.sp
                                                 )
-                                                if (index < visibleDocs.lastIndex) {
-                                                    LiquidGroupedDivider(startIndent = 64.dp)
-                                                }
                                             }
-                                        }
+                                        } else {
+                                            null
+                                        },
+                                        dividerStartIndent = 64.dp
+                                    ) { _, doc ->
+                                        MarkdownRow(
+                                            doc = doc,
+                                            onClick = { onDocClick(doc.id) },
+                                            onLongClick = { deletionTarget = LibraryDeletionTarget.Document(doc) }
+                                        )
                                     }
                                 }
                             }
                             1 -> {
                                 if (filteredInsights.isEmpty()) {
-                                    item { QuietEmptyRow("没有符合条件的认知", "清除筛选，或从笔记中提炼新的事实、认知、原则和模型。") }
+                                    item(key = "lib_insights_empty", contentType = "empty") {
+                                        QuietEmptyRow("没有符合条件的认知", "清除筛选，或从笔记中提炼新的事实、认知、原则和模型。")
+                                    }
                                 } else {
-                                    item {
-                                        LiquidInsetGroupedSection(
-                                            title = if (selectedDomain == "All") "全部认知" else resolveDomainDisplayName(selectedDomain, activeDomains),
-                                            trailingAction = {
-                                                Text(
-                                                    text = "${filteredInsights.size} 条",
-                                                    color = MutedColor,
-                                                    fontSize = 13.sp
+                                    liquidGroupedItems(
+                                        items = filteredInsights,
+                                        sectionKey = "lib_insights",
+                                        itemKey = { it.id },
+                                        contentType = "cognition_row",
+                                        title = if (selectedDomain == "All") "全部认知" else resolveDomainDisplayName(selectedDomain, activeDomains),
+                                        trailingAction = {
+                                            Text(
+                                                text = "${filteredInsights.size} 条",
+                                                color = MutedColor,
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        dividerStartIndent = 16.dp
+                                    ) { _, insight ->
+                                        val todayItem = dailyInsightMap[insight.id]
+                                        val sourceDoc = docById[insight.documentId]
+                                        CognitionRow(
+                                            insight = insight,
+                                            source = sourceDoc,
+                                            onClick = { selectedInsight = insight },
+                                            onSource = { sourceDoc?.let { onDocClick(it.id) } },
+                                            onEditDomains = {
+                                                domainEditorTarget = DomainEditorTarget(
+                                                    "INSIGHT", insight.id, insight.content, insight.primaryDomainId,
+                                                    insight.secondaryDomainIds.toDomainIdList()
                                                 )
-                                            }
-                                        ) {
-                                            filteredInsights.forEachIndexed { index, insight ->
-                                                val todayItem = dailyItems.todayItem("insight", insight.id)
-                                                CognitionRow(
-                                                    insight = insight,
-                                                    source = documents.firstOrNull { it.id == insight.documentId },
-                                                    onClick = { selectedInsight = insight },
-                                                    onSource = { documents.firstOrNull { it.id == insight.documentId }?.let(onDocClick) },
-                                                    onEditDomains = {
-                                                        domainEditorTarget = DomainEditorTarget(
-                                                            "INSIGHT", insight.id, insight.content, insight.primaryDomainId,
-                                                            insight.secondaryDomainIds.toDomainIdList()
-                                                        )
-                                                    },
-                                                    todayItem = todayItem,
-                                                    onToggleToday = {
-                                                        if (todayItem == null) viewModel.addToToday("insight", insight.id)
-                                                        else viewModel.removeFromToday("insight", insight.id)
-                                                    },
-                                                    onLongClick = { deletionTarget = LibraryDeletionTarget.Insight(insight) }
-                                                )
-                                                if (index < filteredInsights.lastIndex) {
-                                                    LiquidGroupedDivider(startIndent = 16.dp)
-                                                }
-                                            }
-                                        }
+                                            },
+                                            todayItem = todayItem,
+                                            onToggleToday = {
+                                                if (todayItem == null) viewModel.addToToday("insight", insight.id)
+                                                else viewModel.removeFromToday("insight", insight.id)
+                                            },
+                                            onLongClick = { deletionTarget = LibraryDeletionTarget.Insight(insight) }
+                                        )
                                     }
                                 }
                             }
                             else -> Unit
                         }
-                        item { Spacer(Modifier.height(16.dp)) }
+                        item(key = "lib_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
                     }
                 }
             }
@@ -970,7 +1037,7 @@ fun LibraryWorkspaceScreen(
             onDismiss = { deletionTarget = null },
             onConfirm = {
                 when (target) {
-                    is LibraryDeletionTarget.Document -> viewModel.deleteDocument(target.value)
+                    is LibraryDeletionTarget.Document -> viewModel.deleteDocumentById(target.value.id)
                     is LibraryDeletionTarget.Insight -> viewModel.deleteInsight(target.value)
                 }
                 selectedInsight = null
@@ -988,7 +1055,7 @@ private fun DeleteLibraryContentDialog(
 ) {
     val isDocument = target is LibraryDeletionTarget.Document
     val title = when (target) {
-        is LibraryDeletionTarget.Document -> sanitizeDocumentTitle(target.value.title, target.value.content)
+        is LibraryDeletionTarget.Document -> sanitizeDocumentTitle(target.value.title, target.value.contentPreview)
         is LibraryDeletionTarget.Insight -> target.value.content
     }
     LiquidDialogShell(
@@ -1171,7 +1238,8 @@ fun FocusedCoachScreen(viewModel: LifeOSViewModel) {
     val history by viewModel.coachingHistory.collectAsStateWithLifecycle()
     val isResponding by viewModel.isCoachingResponding.collectAsStateWithLifecycle()
     val streamingReply by viewModel.streamingCoachingResponse.collectAsStateWithLifecycle()
-    val documents by viewModel.documents.collectAsStateWithLifecycle()
+    val documents by viewModel.documentSummaries.collectAsStateWithLifecycle()
+    val recentDocs = remember(documents) { documents.take(12) }
     val actedIds by viewModel.actedMessageIds.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -1198,29 +1266,35 @@ fun FocusedCoachScreen(viewModel: LifeOSViewModel) {
                     }
                 }
         ) {
-            WorkspaceLazyColumn {
-                item { WorkspaceHeader("带着上下文思考", "对话") }
-                item {
+            WorkspaceLazyColumn(spacedItems = false) {
+                item(key = "coach_header", contentType = "header") {
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        WorkspaceHeader("带着上下文思考", "对话")
+                    }
+                }
+                item(key = "coach_intro", contentType = "intro") {
                     Text(
                         text = "选择一条笔记作为上下文，回答会结合你的记录、行动与已确认认知。",
                         color = MutedColor,
                         fontSize = 13.5.sp,
-                        lineHeight = 19.sp
+                        lineHeight = 19.sp,
+                        modifier = Modifier.padding(bottom = 12.dp)
                     )
                 }
-                if (documents.isEmpty()) {
-                    item { QuietEmptyRow("还没有可讨论的内容", "先在今日页记录，或向知识库导入文档。") }
+                if (recentDocs.isEmpty()) {
+                    item(key = "coach_empty", contentType = "empty") {
+                        QuietEmptyRow("还没有可讨论的内容", "先在今日页记录，或向知识库导入文档。")
+                    }
                 } else {
-                    item {
-                        val recentDocs = documents.take(12)
-                        LiquidInsetGroupedSection(title = "最近内容") {
-                            recentDocs.forEachIndexed { index, doc ->
-                                MarkdownRow(doc = doc, onClick = { viewModel.selectCoachingDoc(doc) })
-                                if (index < recentDocs.lastIndex) {
-                                    LiquidGroupedDivider(startIndent = 64.dp)
-                                }
-                            }
-                        }
+                    liquidGroupedItems(
+                        items = recentDocs,
+                        sectionKey = "coach_recent",
+                        itemKey = { it.id },
+                        contentType = "markdown_row",
+                        title = "最近内容",
+                        dividerStartIndent = 64.dp
+                    ) { _, doc ->
+                        MarkdownRow(doc = doc, onClick = { viewModel.selectCoachingDocById(doc.id) })
                     }
                 }
             }
@@ -1419,10 +1493,49 @@ fun ReviewWorkspaceScreen(
     // iOS 提醒事项级勾选延时态：taskId -> false(打勾+划线停留中) / true(平滑淡出折叠中)
     val completingTasks = remember { mutableStateMapOf<Int, Boolean>() }
     val actionScope = rememberCoroutineScope()
-    val pending = tasks.filterNot { it.isCompleted }
-    val completed = tasks.count { it.isCompleted }
-    val overdue = pending.count { it.dueDate.isNotBlank() && it.dueDate < today }
-    val checkedHabits = habitCheckIns.count { it.date == today }
+    val taskStats = remember(tasks, today) {
+        var pendingCount = 0
+        var completedCount = 0
+        var overdueCount = 0
+        for (task in tasks) {
+            if (task.isCompleted) {
+                completedCount++
+            } else {
+                pendingCount++
+                if (task.dueDate.isNotBlank() && task.dueDate < today) {
+                    overdueCount++
+                }
+            }
+        }
+        Triple(pendingCount, completedCount, overdueCount)
+    }
+    val pendingCount = taskStats.first
+    val completed = taskStats.second
+    val overdue = taskStats.third
+    val habitStats = remember(habitCheckIns, today) {
+        val todayIds = HashSet<Int>()
+        val counts = HashMap<Int, Int>()
+        for (ci in habitCheckIns) {
+            counts[ci.habitId] = (counts[ci.habitId] ?: 0) + 1
+            if (ci.date == today) {
+                todayIds.add(ci.habitId)
+            }
+        }
+        Pair(todayIds, counts)
+    }
+    val todayCheckedHabitIds = habitStats.first
+    val habitStreakCounts = habitStats.second
+    val checkedHabits = todayCheckedHabitIds.size
+    val dailyActionMap = remember(dailyItems) {
+        dailyItems.asSequence()
+            .filter { it.itemType == "action" || it.itemType == "task" }
+            .associateBy { it.itemId }
+    }
+    val dailyHabitMap = remember(dailyItems) {
+        dailyItems.asSequence()
+            .filter { it.itemType == "habit" }
+            .associateBy { it.itemId }
+    }
     val filteredTasks = remember(tasks, actionFilter, today) {
         val base = when (actionFilter) {
             1 -> tasks.filterNot { it.isCompleted }
@@ -1433,35 +1546,48 @@ fun ReviewWorkspaceScreen(
         base.sortedWith(compareBy<LearningTaskEntity> { it.isCompleted }.thenBy { it.dueDate })
     }
 
-    WorkspaceLazyColumn {
-        item {
-            WorkspaceHeader("行动、习惯与执行反馈", "执行") {
-                when (mode) {
-                    0 -> PrototypeTextButton(text = "+ 新建行动", onClick = onNewAction, accent = true)
-                    1 -> PrototypeTextButton(text = "+ 新建习惯", onClick = onNewHabit, accent = true)
+    WorkspaceLazyColumn(spacedItems = false) {
+        item(key = "exec_header", contentType = "header") {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                WorkspaceHeader("行动、习惯与执行反馈", "执行") {
+                    when (mode) {
+                        0 -> PrototypeTextButton(text = "+ 新建行动", onClick = onNewAction, accent = true)
+                        1 -> PrototypeTextButton(text = "+ 新建习惯", onClick = onNewHabit, accent = true)
+                    }
                 }
             }
         }
-        item { ReviewSummary(completed = completed, habits = checkedHabits, pending = pending.size) }
-        item {
-            WorkspaceModeSwitcher(
-                labels = listOf("行动", "习惯", "回顾"),
-                icons = listOf(Icons.Default.TaskAlt, Icons.Default.DoneAll, Icons.Default.History),
-                selected = mode,
-                onSelect = { mode = it }
-            )
+        item(key = "exec_summary", contentType = "summary") {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                ReviewSummary(completed = completed, habits = checkedHabits, pending = pendingCount)
+            }
+        }
+        item(key = "exec_switcher", contentType = "switcher") {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                WorkspaceModeSwitcher(
+                    labels = listOf("行动", "习惯", "回顾"),
+                    icons = listOf(Icons.Default.TaskAlt, Icons.Default.DoneAll, Icons.Default.History),
+                    selected = mode,
+                    onSelect = { mode = it }
+                )
+            }
         }
         when (mode) {
             0 -> {
-                item {
-                    val filters = listOf(
-                        "全部 ${tasks.size}",
-                        "待办 ${pending.size}",
-                        "已完成 $completed",
-                        "逾期 $overdue"
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(filters.size) { idx ->
+                item(key = "exec_filters", contentType = "filters") {
+                    val filters = remember(tasks.size, pendingCount, completed, overdue) {
+                        listOf(
+                            "全部 ${tasks.size}",
+                            "待办 $pendingCount",
+                            "已完成 $completed",
+                            "逾期 $overdue"
+                        )
+                    }
+                    LazyRow(
+                        modifier = Modifier.padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filters.size, key = { it }) { idx ->
                             LiquidSelectionChip(
                                 label = filters[idx],
                                 selected = actionFilter == idx,
@@ -1471,86 +1597,94 @@ fun ReviewWorkspaceScreen(
                     }
                 }
                 if (filteredTasks.isEmpty()) {
-                    item { QuietEmptyRow("当前筛选下没有行动", "点击右上角“+ 新建行动”创建可执行的下一步。") }
+                    item(key = "exec_tasks_empty", contentType = "empty") {
+                        Box(Modifier.padding(bottom = 12.dp)) {
+                            QuietEmptyRow("当前筛选下没有行动", "点击右上角“+ 新建行动”创建可执行的下一步。")
+                        }
+                    }
                 } else {
-                    item {
-                        LiquidInsetGroupedSection {
-                            filteredTasks.forEachIndexed { index, task ->
-                                key(task.id) {
-                                    val todayItem = dailyItems.todayItem("action", task.id)
-                                    val completingStage = completingTasks[task.id]
-                                    val visuallyCompleted = task.isCompleted || completingStage != null
-                                    val shouldCollapseOnComplete = actionFilter != 0
-                                    AnimatedVisibility(
-                                        visible = !(shouldCollapseOnComplete && completingStage == true),
-                                        exit = fadeOut(tween(240)) + shrinkVertically(
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
-                                        )
-                                    ) {
-                                        Column {
-                                            ActionRow(
-                                                task = task,
-                                                visuallyCompleted = visuallyCompleted,
-                                                onToggle = {
-                                                    if (task.isCompleted) {
-                                                        viewModel.toggleTask(task)
-                                                        showToast("已恢复为待办")
-                                                    } else if (task.id !in completingTasks) {
-                                                        completingTasks[task.id] = false
-                                                        actionScope.launch {
-                                                            var committed = false
-                                                            try {
-                                                                delay(460)
-                                                                if (shouldCollapseOnComplete) {
-                                                                    completingTasks[task.id] = true
-                                                                    delay(260)
-                                                                }
-                                                                viewModel.toggleTask(task)
-                                                                committed = true
-                                                                showToast("已完成行动「${task.title}」")
-                                                            } finally {
-                                                                if (!committed) {
-                                                                    viewModel.toggleTask(task)
-                                                                }
-                                                                completingTasks.remove(task.id)
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                todayItem = todayItem,
-                                                onToggleToday = {
-                                                    if (todayItem == null) {
-                                                        viewModel.addToToday("action", task.id)
-                                                        showToast("已加入今日工作区")
-                                                    } else {
-                                                        viewModel.removeFromToday("action", task.id)
-                                                        showToast("已移出今日工作区")
-                                                    }
-                                                },
-                                                onEditDomains = {
-                                                    domainEditorTarget = DomainEditorTarget(
-                                                        "ACTION", task.id, task.title, task.primaryDomainId,
-                                                        task.secondaryDomainIds.toDomainIdList()
-                                                    )
-                                                },
-                                                onLongClick = { longPressTask = task },
-                                                onDelete = { pendingDeleteTask = task }
-                                            )
-                                            if (index < filteredTasks.lastIndex) {
-                                                LiquidGroupedDivider(startIndent = 52.dp)
+                    liquidGroupedItems(
+                        items = filteredTasks,
+                        sectionKey = "exec_tasks",
+                        itemKey = { it.id },
+                        contentType = "action_row",
+                        dividerStartIndent = 52.dp
+                    ) { _, task ->
+                        val todayItem = dailyActionMap[task.id]
+                        val completingStage = completingTasks[task.id]
+                        val visuallyCompleted = task.isCompleted || completingStage != null
+                        val shouldCollapseOnComplete = actionFilter != 0
+                        val renderRow: @Composable () -> Unit = {
+                            ActionRow(
+                                task = task,
+                                todayStr = today,
+                                visuallyCompleted = visuallyCompleted,
+                                onToggle = {
+                                    if (task.isCompleted) {
+                                        viewModel.toggleTask(task)
+                                        showToast("已恢复为待办")
+                                    } else if (task.id !in completingTasks) {
+                                        completingTasks[task.id] = false
+                                        actionScope.launch {
+                                            var committed = false
+                                            try {
+                                                delay(460)
+                                                if (shouldCollapseOnComplete) {
+                                                    completingTasks[task.id] = true
+                                                    delay(260)
+                                                }
+                                                viewModel.toggleTask(task)
+                                                committed = true
+                                                showToast("已完成行动「${task.title}」")
+                                            } finally {
+                                                if (!committed) {
+                                                    viewModel.toggleTask(task)
+                                                }
+                                                completingTasks.remove(task.id)
                                             }
                                         }
                                     }
-                                }
+                                },
+                                todayItem = todayItem,
+                                onToggleToday = {
+                                    if (todayItem == null) {
+                                        viewModel.addToToday("action", task.id)
+                                        showToast("已加入今日工作区")
+                                    } else {
+                                        viewModel.removeFromToday("action", task.id)
+                                        showToast("已移出今日工作区")
+                                    }
+                                },
+                                onEditDomains = {
+                                    domainEditorTarget = DomainEditorTarget(
+                                        "ACTION", task.id, task.title, task.primaryDomainId,
+                                        task.secondaryDomainIds.toDomainIdList()
+                                    )
+                                },
+                                onLongClick = { longPressTask = task },
+                                onDelete = { pendingDeleteTask = task }
+                            )
+                        }
+                        if (completingStage != null && shouldCollapseOnComplete) {
+                            AnimatedVisibility(
+                                visible = completingStage != true,
+                                exit = fadeOut(tween(240)) + shrinkVertically(
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                                )
+                            ) {
+                                renderRow()
                             }
+                        } else {
+                            renderRow()
                         }
                     }
                 }
                 if (todayCheckIn == null) {
-                    item {
+                    item(key = "exec_review_cta", contentType = "review_cta") {
                         LiquidGlassSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(bottom = 12.dp)
                                 .clickable { mode = 2 },
                             cornerRadius = 22.dp,
                             padding = PaddingValues(14.dp),
@@ -1589,61 +1723,70 @@ fun ReviewWorkspaceScreen(
             }
             1 -> {
                 if (habits.isEmpty()) {
-                    item { SectionHeading("全部习惯", "${habits.size} 项") }
-                    item { QuietEmptyRow("暂无习惯", "点击右上角“+ 新建习惯”添加一个小而稳定的日常行为。") }
-                } else {
-                    item {
-                        LiquidInsetGroupedSection(
-                            title = "全部习惯",
-                            trailingAction = {
-                                Text(
-                                    text = "${habits.size} 项",
-                                    color = MutedColor,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        ) {
-                            habits.forEachIndexed { index, habit ->
-                                val todayItem = dailyItems.todayItem("habit", habit.id)
-                                val isHabitDoneToday = habitCheckIns.any { it.habitId == habit.id && it.date == today }
-                                HabitRow(
-                                    habit = habit,
-                                    checked = isHabitDoneToday,
-                                    streakCount = habitCheckIns.count { it.habitId == habit.id },
-                                    onToggle = {
-                                        viewModel.toggleHabit(habit)
-                                        showToast(if (isHabitDoneToday) "已取消今日打卡" else "习惯「${habit.title}」今日打卡 +1")
-                                    },
-                                    onEditDomains = {
-                                        domainEditorTarget = DomainEditorTarget(
-                                            "HABIT", habit.id, habit.title, habit.primaryDomainId,
-                                            habit.secondaryDomainIds.toDomainIdList()
-                                        )
-                                    },
-                                    todayItem = todayItem,
-                                    onToggleToday = {
-                                        if (todayItem == null) {
-                                            viewModel.addToToday("habit", habit.id)
-                                            showToast("已加入今日工作区")
-                                        } else {
-                                            viewModel.removeFromToday("habit", habit.id)
-                                            showToast("已移出今日工作区")
-                                        }
-                                    },
-                                    onLongClick = { longPressHabit = habit },
-                                    onDelete = { pendingDeleteHabit = habit }
-                                )
-                                if (index < habits.lastIndex) {
-                                    LiquidGroupedDivider(startIndent = 52.dp)
-                                }
-                            }
+                    item(key = "exec_habits_heading", contentType = "header") {
+                        Box(Modifier.padding(bottom = 12.dp)) {
+                            SectionHeading("全部习惯", "${habits.size} 项")
                         }
+                    }
+                    item(key = "exec_habits_empty", contentType = "empty") {
+                        QuietEmptyRow("暂无习惯", "点击右上角“+ 新建习惯”添加一个小而稳定的日常行为。")
+                    }
+                } else {
+                    liquidGroupedItems(
+                        items = habits,
+                        sectionKey = "exec_habits",
+                        itemKey = { it.id },
+                        contentType = "habit_row",
+                        title = "全部习惯",
+                        trailingAction = {
+                            Text(
+                                text = "${habits.size} 项",
+                                color = MutedColor,
+                                fontSize = 13.sp
+                            )
+                        },
+                        dividerStartIndent = 52.dp
+                    ) { _, habit ->
+                        val todayItem = dailyHabitMap[habit.id]
+                        val isHabitDoneToday = habit.id in todayCheckedHabitIds
+                        val streakCount = habitStreakCounts[habit.id] ?: 0
+                        HabitRow(
+                            habit = habit,
+                            checked = isHabitDoneToday,
+                            streakCount = streakCount,
+                            onToggle = {
+                                viewModel.toggleHabit(habit)
+                                showToast(if (isHabitDoneToday) "已取消今日打卡" else "习惯「${habit.title}」今日打卡 +1")
+                            },
+                            onEditDomains = {
+                                domainEditorTarget = DomainEditorTarget(
+                                    "HABIT", habit.id, habit.title, habit.primaryDomainId,
+                                    habit.secondaryDomainIds.toDomainIdList()
+                                )
+                            },
+                            todayItem = todayItem,
+                            onToggleToday = {
+                                if (todayItem == null) {
+                                    viewModel.addToToday("habit", habit.id)
+                                    showToast("已加入今日工作区")
+                                } else {
+                                    viewModel.removeFromToday("habit", habit.id)
+                                    showToast("已移出今日工作区")
+                                }
+                            },
+                            onLongClick = { longPressHabit = habit },
+                            onDelete = { pendingDeleteHabit = habit }
+                        )
                     }
                 }
             }
             else -> {
-                item { SectionHeading("每日反思") }
-                item {
+                item(key = "exec_reflect_heading", contentType = "header") {
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        SectionHeading("每日反思")
+                    }
+                }
+                item(key = "exec_reflect_body", contentType = "reflect_body") {
                     if (todayCheckIn == null) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("今天哪个行动真正改变了结果？哪个困难值得系统记住？", color = Fg2Color, fontSize = 14.sp, lineHeight = 20.sp)
@@ -1700,7 +1843,7 @@ fun ReviewWorkspaceScreen(
                 }
             }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+        item(key = "exec_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 
     longPressTask?.let { task ->
@@ -2085,7 +2228,7 @@ private fun TodayProgressSummaryCard(
         cornerRadius = 24.dp,
         padding = PaddingValues(14.dp),
         tintColor = Color(0xA8FFFFFF),
-        enableLiveRefraction = true
+        enableLiveRefraction = false
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -2218,7 +2361,7 @@ private fun BentoFolderTile(
         cornerRadius = 22.dp,
         padding = PaddingValues(14.dp),
         tintColor = Color(0xA4FFFFFF),
-        enableLiveRefraction = true
+        enableLiveRefraction = false
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -2256,6 +2399,7 @@ private fun WorkspaceLazyColumn(
     modifier: Modifier = Modifier,
     includeBottomDockInset: Boolean = true,
     topPadding: Dp = 12.dp,
+    spacedItems: Boolean = true,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     val bottomDockInset = if (includeBottomDockInset) LocalBottomDockInset.current else 0.dp
@@ -2268,7 +2412,7 @@ private fun WorkspaceLazyColumn(
                 top = topPadding,
                 bottom = 24.dp + bottomDockInset
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = if (spacedItems) Arrangement.spacedBy(12.dp) else Arrangement.Top,
             content = content
         )
     }
@@ -2389,7 +2533,7 @@ private fun TodayHabitCard(
         cornerRadius = 22.dp,
         padding = PaddingValues(14.dp),
         tintColor = if (checked) Color(0xBCE9FBF3) else Color(0xA4FFFFFF),
-        enableLiveRefraction = true
+        enableLiveRefraction = false
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -2560,37 +2704,39 @@ private fun HabitRow(
                 IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.MoreHoriz, contentDescription = "习惯操作", tint = MutedColor, modifier = Modifier.size(18.dp))
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(Color(0xF8F7FAFF))
-                ) {
-                    if (onEditDomains != null) {
-                        DropdownMenuItem(
-                            text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onEditDomains()
-                            }
-                        )
-                    }
-                    if (onRemove != null) {
-                        DropdownMenuItem(
-                            text = { Text("移出工作区", color = DangerColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onRemove()
-                            }
-                        )
-                    }
-                    if (onDelete != null) {
-                        DropdownMenuItem(
-                            text = { Text("删除习惯", color = DangerColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(Color(0xF8F7FAFF))
+                    ) {
+                        if (onEditDomains != null) {
+                            DropdownMenuItem(
+                                text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditDomains()
+                                }
+                            )
+                        }
+                        if (onRemove != null) {
+                            DropdownMenuItem(
+                                text = { Text("移出工作区", color = DangerColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemove()
+                                }
+                            )
+                        }
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text("删除习惯", color = DangerColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -2603,6 +2749,32 @@ private fun HabitRow(
 private fun CognitionRow(
     insight: InsightEntity,
     source: DocumentEntity?,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onSource: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+    onEditDomains: (() -> Unit)? = null,
+    todayItem: DailyWorkspaceItemEntity? = null,
+    onToggleToday: (() -> Unit)? = null
+) {
+    CognitionRow(
+        insight = insight,
+        source = source?.toSummary(),
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onSource = onSource,
+        onRemove = onRemove,
+        onEditDomains = onEditDomains,
+        todayItem = todayItem,
+        onToggleToday = onToggleToday
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CognitionRow(
+    insight: InsightEntity,
+    source: DocumentSummary?,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onSource: () -> Unit,
@@ -2644,7 +2816,7 @@ private fun CognitionRow(
             )
             if (source != null) {
                 Text(
-                    text = "来源 · ${sanitizeDocumentTitle(source.title, source.content)}",
+                    text = "来源 · ${sanitizeDocumentTitle(source.title, source.contentPreview)}",
                     color = AccentColor,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -2662,37 +2834,39 @@ private fun CognitionRow(
                 IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.MoreHoriz, contentDescription = "认知操作", tint = MutedColor, modifier = Modifier.size(18.dp))
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(Color(0xF8F7FAFF))
-                ) {
-                    if (onEditDomains != null) {
-                        DropdownMenuItem(
-                            text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onEditDomains()
-                            }
-                        )
-                    }
-                    if (onRemove != null) {
-                        DropdownMenuItem(
-                            text = { Text("移出今日", color = DangerColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onRemove()
-                            }
-                        )
-                    }
-                    if (onLongClick != null) {
-                        DropdownMenuItem(
-                            text = { Text("删除认知", color = DangerColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onLongClick()
-                            }
-                        )
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(Color(0xF8F7FAFF))
+                    ) {
+                        if (onEditDomains != null) {
+                            DropdownMenuItem(
+                                text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditDomains()
+                                }
+                            )
+                        }
+                        if (onRemove != null) {
+                            DropdownMenuItem(
+                                text = { Text("移出今日", color = DangerColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemove()
+                                }
+                            )
+                        }
+                        if (onLongClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("删除认知", color = DangerColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onLongClick()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -3419,7 +3593,7 @@ private fun FolderRow(title: String, count: Int, icon: androidx.compose.ui.graph
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun MarkdownRow(doc: DocumentEntity, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+private fun MarkdownRow(doc: DocumentSummary, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     var menuExpanded by remember { mutableStateOf(false) }
     val domainName = resolveDomainDisplayName(
         doc.primaryDomainId.ifBlank { doc.domains.substringBefore(',') },
@@ -3438,7 +3612,7 @@ private fun MarkdownRow(doc: DocumentEntity, onClick: () -> Unit, onLongClick: (
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                sanitizeDocumentTitle(doc.title, doc.content),
+                sanitizeDocumentTitle(doc.title, doc.contentPreview),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.5.sp,
                 color = FgColor,
@@ -3458,25 +3632,27 @@ private fun MarkdownRow(doc: DocumentEntity, onClick: () -> Unit, onLongClick: (
                 IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.Default.MoreHoriz, contentDescription = "更多操作", tint = MutedColor, modifier = Modifier.size(18.dp))
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(Color(0xF8F7FAFF))
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("查看详情", color = FgColor, fontSize = 13.5.sp) },
-                        onClick = {
-                            menuExpanded = false
-                            onClick()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("删除笔记", color = DangerColor, fontSize = 13.5.sp) },
-                        onClick = {
-                            menuExpanded = false
-                            onLongClick()
-                        }
-                    )
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(Color(0xF8F7FAFF))
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("查看详情", color = FgColor, fontSize = 13.5.sp) },
+                            onClick = {
+                                menuExpanded = false
+                                onClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除笔记", color = DangerColor, fontSize = 13.5.sp) },
+                            onClick = {
+                                menuExpanded = false
+                                onLongClick()
+                            }
+                        )
+                    }
                 }
             }
         } else {
@@ -3653,11 +3829,12 @@ private fun RowScope.SummaryMetric(value: String, label: String, valueColor: Col
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ActionRow(
     task: LearningTaskEntity,
     onToggle: () -> Unit,
+    todayStr: String = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) },
     visuallyCompleted: Boolean = task.isCompleted,
     todayItem: DailyWorkspaceItemEntity? = null,
     onToggleToday: (() -> Unit)? = null,
@@ -3665,7 +3842,6 @@ private fun ActionRow(
     onLongClick: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
-    val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
     val isOverdue = !visuallyCompleted && task.dueDate.isNotBlank() && task.dueDate < todayStr
     val domainName = resolveDomainDisplayName(
         task.primaryDomainId.ifBlank { task.domains.substringBefore(',') },
@@ -3712,16 +3888,17 @@ private fun ActionRow(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = domainName,
                     color = Fg2Color,
                     fontSize = 12.sp,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (isOverdue) {
                     Text(
@@ -3744,7 +3921,7 @@ private fun ActionRow(
                     )
                 }
                 Text(
-                    "${task.estimatedMinutes} 分钟",
+                    "${task.estimatedMinutes}m",
                     color = MutedColor,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp,
@@ -3762,28 +3939,30 @@ private fun ActionRow(
                 IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.MoreHoriz, contentDescription = "行动操作", tint = MutedColor, modifier = Modifier.size(18.dp))
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(Color(0xF8F7FAFF))
-                ) {
-                    if (onEditDomains != null) {
-                        DropdownMenuItem(
-                            text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onEditDomains()
-                            }
-                        )
-                    }
-                    if (onDelete != null) {
-                        DropdownMenuItem(
-                            text = { Text("删除行动", color = DangerColor, fontSize = 13.5.sp) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(Color(0xF8F7FAFF))
+                    ) {
+                        if (onEditDomains != null) {
+                            DropdownMenuItem(
+                                text = { Text("编辑领域", color = FgColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditDomains()
+                                }
+                            )
+                        }
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text("删除行动", color = DangerColor, fontSize = 13.5.sp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -3802,14 +3981,20 @@ private fun TodayMembershipButton(
         inToday -> "已加入"
         else -> "加入今日"
     }
-    LiquidButton(
-        onClick = onClick,
-        height = 30.dp,
-        horizontalPadding = 10.dp,
-        tint = if (inToday) SignalBlue else Color.Unspecified,
+    val bgColor = if (inToday) SignalBlue else Color(0xD8F3F8FF)
+    val borderColor = if (inToday) Color(0x40FFFFFF) else Color(0xCCFFFFFF)
+    Row(
         modifier = Modifier
+            .height(30.dp)
+            .clip(CapsuleShape)
+            .background(bgColor)
+            .border(0.8.dp, borderColor, CapsuleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
             .testTag("today_membership_${todayItem?.itemType ?: "new"}_${todayItem?.itemId ?: 0}")
-            .semantics { this.contentDescription = description }
+            .semantics { this.contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = if (inToday) Icons.Default.CheckCircle else Icons.Default.Add,
@@ -3821,7 +4006,9 @@ private fun TodayMembershipButton(
             text = if (inToday) "已在今日" else "加入今日",
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (inToday) Color.White else Fg2Color
+            color = if (inToday) Color.White else Fg2Color,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

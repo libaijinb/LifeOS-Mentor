@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 class LifeOSRepository(private val dao: LifeOSDao) {
 
     val allDocuments: Flow<List<DocumentEntity>> = dao.getAllDocuments()
+    val allDocumentSummaries: Flow<List<DocumentSummary>> = dao.getAllDocumentSummaries()
     val allInsights: Flow<List<InsightEntity>> = dao.getAllInsights()
     val allLearningTasks: Flow<List<LearningTaskEntity>> = dao.getAllLearningTasks()
     val allDailyCheckIns: Flow<List<DailyCheckInEntity>> = dao.getAllDailyCheckIns()
@@ -14,6 +15,7 @@ class LifeOSRepository(private val dao: LifeOSDao) {
     val activeLifeDomains: Flow<List<LifeDomainEntity>> = dao.getActiveLifeDomains()
 
     suspend fun getDocumentById(id: Int): DocumentEntity? = dao.getDocumentById(id)
+    fun observeDocumentById(id: Int): Flow<DocumentEntity?> = dao.observeDocumentById(id)
     suspend fun getDocumentByMdPath(path: String): DocumentEntity? = dao.getDocumentByMdPath(path)
 
     suspend fun insertDocument(document: DocumentEntity): Long = dao.insertDocument(document)

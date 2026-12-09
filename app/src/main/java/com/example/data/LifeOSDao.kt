@@ -16,8 +16,19 @@ interface LifeOSDao {
     @Query("SELECT * FROM documents ORDER BY createdAt DESC")
     fun getAllDocuments(): Flow<List<DocumentEntity>>
 
+    @Query(
+        "SELECT id, title, SUBSTR(content, 1, 120) AS contentPreview, summary, domains, " +
+            "cognitiveLevel, isFlashNote, createdAt, mdPath, sourceLabel, status, " +
+            "primaryDomainId, secondaryDomainIds, sourceAttachmentPath " +
+            "FROM documents ORDER BY createdAt DESC"
+    )
+    fun getAllDocumentSummaries(): Flow<List<DocumentSummary>>
+
     @Query("SELECT * FROM documents WHERE id = :id")
     suspend fun getDocumentById(id: Int): DocumentEntity?
+
+    @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
+    fun observeDocumentById(id: Int): Flow<DocumentEntity?>
 
     @Query("SELECT * FROM documents WHERE mdPath = :path LIMIT 1")
     suspend fun getDocumentByMdPath(path: String): DocumentEntity?

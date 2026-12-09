@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -958,7 +961,7 @@ fun LiquidInsetGroupedSection(
     cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(vertical = 2.dp),
     tintColor: Color = Color.Unspecified,
-    enableLiveRefraction: Boolean = true,
+    enableLiveRefraction: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val glassPrefs = LocalGlassPrefs.current
@@ -1019,6 +1022,161 @@ fun LiquidGroupedDivider(startIndent: Dp = 16.dp) {
         thickness = 0.5.dp,
         color = Color(0x160F172A)
     )
+}
+
+/**
+ * 真 LazyColumn 逐行虚拟化分组切片位置：视觉上拼合成一整张 Apple HIG 冰雾圆角卡片，
+ * 但底层每一行都是独立 LazyColumn item，1000+ 条数据也仅创建屏幕内可见的 7~10 行。
+ */
+enum class GroupedSlicePosition { SINGLE, TOP, MIDDLE, BOTTOM }
+
+@Composable
+fun LiquidGroupedSliceItem(
+    position: GroupedSlicePosition,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    tintColor: Color = Color.Unspecified,
+    dividerStartIndent: Dp = 16.dp,
+    bottomSectionSpacing: Dp = 12.dp,
+    content: @Composable () -> Unit
+) {
+    val glassPrefs = LocalGlassPrefs.current
+    val resolvedTint = if (tintColor.isSpecified) {
+        tintColor
+    } else {
+        Color.White.copy(alpha = glassPrefs.cardSurfaceAlpha(0.66f))
+    }
+    val shape = when (position) {
+        GroupedSlicePosition.SINGLE -> RoundedCornerShape(cornerRadius)
+        GroupedSlicePosition.TOP -> RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
+        GroupedSlicePosition.MIDDLE -> RectangleShape
+        GroupedSlicePosition.BOTTOM -> RoundedCornerShape(bottomStart = cornerRadius, bottomEnd = cornerRadius)
+    }
+    val topExtra = if (position == GroupedSlicePosition.SINGLE || position == GroupedSlicePosition.TOP) 2.dp else 0.dp
+    val bottomExtra = if (position == GroupedSlicePosition.SINGLE || position == GroupedSlicePosition.BOTTOM) 2.dp else 0.dp
+    val trailingGap = if (position == GroupedSlicePosition.SINGLE || position == GroupedSlicePosition.BOTTOM) bottomSectionSpacing else 0.dp
+    val borderColor = Color.White.copy(alpha = 0.78f)
+
+    val outlineModifier = if (position == GroupedSlicePosition.SINGLE) {
+        Modifier.border(width = 0.75.dp, color = borderColor, shape = shape)
+    } else {
+        Modifier.drawWithContent {
+            drawContent()
+            val stroke = 0.75.dp.toPx()
+            val half = stroke / 2f
+            val w = size.width
+            val h = size.height
+            when (position) {
+                GroupedSlicePosition.TOP -> {
+                    val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
+                    // 仅绘制左、顶、右外轮廓，底部完全敞开与下一行无缝拼接
+                    drawLine(borderColor, Offset(half, r), Offset(half, h), stroke)
+                    drawLine(borderColor, Offset(w - half, r), Offset(w - half, h), stroke)
+                    drawLine(borderColor, Offset(r, half), Offset(w - r, half), stroke)
+                }
+                GroupedSlicePosition.MIDDLE -> {
+                    // 仅绘制左右两条外轮廓竖线，彻底消除行间白横线
+                    drawLine(borderColor, Offset(half, 0f), Offset(half, h), stroke)
+                    drawLine(borderColor, Offset(w - half, 0f), Offset(w - half, h), stroke)
+                }
+                GroupedSlicePosition.BOTTOM -> {
+                    val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
+                    // 仅绘制左、底、右外轮廓，顶部完全敞开与上一行无缝拼接
+                    drawLine(borderColor, Offset(half, 0f), Offset(half, h - r), stroke)
+                    drawLine(borderColor, Offset(w - half, 0f), Offset(w - half, h - r), stroke)
+                    drawLine(borderColor, Offset(r, h - half), Offset(w - r, h - half), stroke)
+                }
+                GroupedSlicePosition.SINGLE -> Unit
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = trailingGap)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(resolvedTint)
+                .then(outlineModifier)
+                .padding(top = topExtra, bottom = bottomExtra)
+        ) {
+            content()
+            if (position == GroupedSlicePosition.TOP || position == GroupedSlicePosition.MIDDLE) {
+                LiquidGroupedDivider(startIndent = dividerStartIndent)
+            }
+        }
+    }
+}
+
+/**
+ * 在零缝隙（Arrangement.Top）LazyColumn 中声明一个真虚拟化的 Apple HIG 冰雾分组列表：
+ * - 标题行独立为一个轻 item
+ * - 每条数据独立为 LazyColumn item（带稳定 key 与 contentType），滚动/首帧 0 全量构建开销
+ */
+fun <T> LazyListScope.liquidGroupedItems(
+    items: List<T>,
+    sectionKey: String,
+    itemKey: (T) -> Any,
+    contentType: String = "grouped_row",
+    title: String? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+    cornerRadius: Dp = 22.dp,
+    tintColor: Color = Color.Unspecified,
+    dividerStartIndent: Dp = 16.dp,
+    bottomSectionSpacing: Dp = 12.dp,
+    itemContent: @Composable (index: Int, item: T) -> Unit
+) {
+    if (!title.isNullOrBlank() || trailingAction != null) {
+        item(key = "${sectionKey}_header", contentType = "grouped_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Fg2Color
+                    )
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                if (trailingAction != null) {
+                    trailingAction()
+                }
+            }
+        }
+    }
+    val lastIndex = items.lastIndex
+    itemsIndexed(
+        items = items,
+        key = { _, item -> "${sectionKey}_${itemKey(item)}" },
+        contentType = { _, _ -> contentType }
+    ) { index, item ->
+        val pos = when {
+            lastIndex <= 0 -> GroupedSlicePosition.SINGLE
+            index == 0 -> GroupedSlicePosition.TOP
+            index == lastIndex -> GroupedSlicePosition.BOTTOM
+            else -> GroupedSlicePosition.MIDDLE
+        }
+        LiquidGroupedSliceItem(
+            position = pos,
+            cornerRadius = cornerRadius,
+            tintColor = tintColor,
+            dividerStartIndent = dividerStartIndent,
+            bottomSectionSpacing = bottomSectionSpacing
+        ) {
+            itemContent(index, item)
+        }
+    }
 }
 
 /**

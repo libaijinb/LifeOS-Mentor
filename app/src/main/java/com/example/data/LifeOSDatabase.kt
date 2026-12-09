@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DailyWorkspaceItemEntity::class,
         StudyArtifactEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class LifeOSDatabase : RoomDatabase() {
@@ -97,6 +97,23 @@ abstract class LifeOSDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_documents_createdAt ON documents(createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_documents_mdPath ON documents(mdPath)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_insights_documentId ON insights(documentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_insights_createdAt ON insights(createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_learning_tasks_completed_due ON learning_tasks(isCompleted, dueDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_learning_tasks_linkedDocId ON learning_tasks(linkedDocId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_coaching_messages_doc_created ON coaching_messages(documentId, createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_daily_check_ins_date ON daily_check_ins(date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_habit_check_ins_habit_date ON habit_check_ins(habitId, date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_habit_check_ins_date ON habit_check_ins(date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_knowledge_links_source ON knowledge_links(sourceType, sourceId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_knowledge_links_target ON knowledge_links(targetType, targetId)")
+            }
+        }
+
         private val WAL_PERF_CALLBACK = object : Callback() {
             override fun onOpen(db: SupportSQLiteDatabase) {
                 super.onOpen(db)
@@ -117,7 +134,7 @@ abstract class LifeOSDatabase : RoomDatabase() {
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(WAL_PERF_CALLBACK)
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                 INSTANCE = instance
                 instance

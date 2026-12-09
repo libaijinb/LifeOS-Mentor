@@ -177,7 +177,7 @@ fun extractRecommendationField(json: String, field: String): String? {
 @Composable
 fun LifeOSApp(viewModel: LifeOSViewModel) {
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
-    val documents by viewModel.documents.collectAsStateWithLifecycle()
+    val documentSummaries by viewModel.documentSummaries.collectAsStateWithLifecycle()
     val tasks by viewModel.learningTasks.collectAsStateWithLifecycle()
     val activeDomains by viewModel.activeLifeDomains.collectAsStateWithLifecycle()
     val selectedCoachingDoc by viewModel.selectedCoachingDoc.collectAsStateWithLifecycle()
@@ -190,7 +190,11 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
     var showDomainManagerDialog by remember { mutableStateOf(false) }
     var showQuickCapture by remember { mutableStateOf(false) }
     var quickCaptureMode by remember { mutableStateOf(QuickCaptureMode.FLASH_NOTE) }
-    var selectedDocForDetail by remember { mutableStateOf<DocumentEntity?>(null) }
+    var selectedDocIdForDetail by remember { mutableStateOf<Int?>(null) }
+    val selectedDocForDetail by remember(selectedDocIdForDetail) {
+        val docId = selectedDocIdForDetail
+        if (docId != null) viewModel.observeDocument(docId) else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     var studyDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var studyInitialTab by remember { mutableIntStateOf(0) }
     var showAddInsightDialog by remember { mutableStateOf(false) }
@@ -245,10 +249,15 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
     LaunchedEffect(currentTab) {
         val target = currentTab.coerceIn(0, tabs.lastIndex)
         if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(
-                page = target,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
-            )
+            if (kotlin.math.abs(pagerState.currentPage - target) > 1) {
+                // 跨多页切换（如 今日 0 → 执行 3）直接跳页，避免动画中途路过并冷创建中间两个重页面
+                pagerState.scrollToPage(target)
+            } else {
+                pagerState.animateScrollToPage(
+                    page = target,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                )
+            }
         }
     }
     LaunchedEffect(pagerState.settledPage) {
@@ -309,16 +318,16 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
                 ) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         userScrollEnabled = pagerScrollEnabled,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                             when (page) {
-                                0 -> TodayWorkspaceScreen(
+                                0 -> TodayWorkspaceScreenLite(
                                     viewModel = viewModel,
-                                    documents = documents,
+                                    documentSummaries = documentSummaries,
                                     tasks = tasks,
-                                    onDocClick = { doc -> selectedDocForDetail = doc },
+                                    onDocIdClick = { docId -> selectedDocIdForDetail = docId },
                                     onSettingsClick = { showSettingsScreen = true },
                                     onImportClick = { showUploadDialog = true },
                                     onOpenReview = { viewModel.selectTab(3) },
@@ -330,7 +339,7 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
                                 )
                                 1 -> LibraryWorkspaceScreen(
                                     viewModel = viewModel,
-                                    onDocClick = { doc -> selectedDocForDetail = doc },
+                                    onDocClick = { docId -> selectedDocIdForDetail = docId },
                                     onImportClick = { showUploadDialog = true },
                                     onAddInsightClick = { showAddInsightDialog = true },
                                     onOpenActions = { viewModel.selectTab(3) }
@@ -362,19 +371,19 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
 
                     // 全屏推入二级页：笔记沉浸阅读器（纯净底板 + 上下悬浮毛玻璃折射本页内容）
                     LiquidPushContainer(
-                        visible = selectedDocForDetail != null,
-                        onDismiss = { selectedDocForDetail = null },
+                        visible = selectedDocIdForDetail != null && selectedDocForDetail != null,
+                        onDismiss = { selectedDocIdForDetail = null },
                         onProgressChange = { readerPushProgress = it }
                     ) {
                         (selectedDocForDetail ?: cachedReaderDoc)?.let { doc ->
                             DocumentReaderScreen(
                                 doc = doc,
                                 viewModel = viewModel,
-                                onDismiss = { selectedDocForDetail = null },
+                                onDismiss = { selectedDocIdForDetail = null },
                                 onStartCoaching = {
                                     viewModel.selectCoachingDoc(doc)
                                     viewModel.selectTab(2)
-                                    selectedDocForDetail = null
+                                    selectedDocIdForDetail = null
                                 },
                                 onGenerateStudy = { target ->
                                     studyInitialTab = 0
@@ -432,7 +441,7 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
                             activeModelName = activeProvider?.model ?: "gemini-2.5-flash",
                             vaultExternal = vaultStatus.isExternal,
                             vaultLocation = vaultStatus.location,
-                            documentCount = documents.size,
+                            documentCount = documentSummaries.size,
                             actionCount = tasks.size,
                             habitCount = habits.size,
                             insightCount = insights.size,
@@ -506,10 +515,14 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
                                 onTabSelected = { index ->
                                     viewModel.selectTab(index)
                                     pagerScope.launch {
-                                        pagerState.animateScrollToPage(
-                                            page = index,
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
-                                        )
+                                        if (kotlin.math.abs(pagerState.currentPage - index) > 1) {
+                                            pagerState.scrollToPage(index)
+                                        } else {
+                                            pagerState.animateScrollToPage(
+                                                page = index,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                            )
+                                        }
                                     }
                                 },
                                 backdrop = contentBackdrop,
@@ -530,10 +543,14 @@ fun LifeOSApp(viewModel: LifeOSViewModel) {
                                         onClick = {
                                             viewModel.selectTab(index)
                                             pagerScope.launch {
-                                                pagerState.animateScrollToPage(
-                                                    page = index,
-                                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
-                                                )
+                                                if (kotlin.math.abs(pagerState.currentPage - index) > 1) {
+                                                    pagerState.scrollToPage(index)
+                                                } else {
+                                                    pagerState.animateScrollToPage(
+                                                        page = index,
+                                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                                    )
+                                                }
                                             }
                                         }
                                     ) {

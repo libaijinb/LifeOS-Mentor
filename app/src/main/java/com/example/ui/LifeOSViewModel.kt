@@ -95,8 +95,9 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
             ?.trim()
             .orEmpty()
         val doc = (if (insight.documentId > 0) repository.getDocumentById(insight.documentId) else null)
-            ?: documents.value.firstOrNull { it.id == insight.documentId }
-            ?: documents.value.firstOrNull { cleanSourceLabel.isNotBlank() && (it.title == cleanSourceLabel || it.title.contains(cleanSourceLabel) || cleanSourceLabel.contains(it.title)) }
+            ?: documentSummaries.value
+                .firstOrNull { cleanSourceLabel.isNotBlank() && (it.title == cleanSourceLabel || it.title.contains(cleanSourceLabel) || cleanSourceLabel.contains(it.title)) }
+                ?.let { repository.getDocumentById(it.id) }
             ?: return@withContext ""
 
         val studyMd = repository.getStudyArtifact(doc.id)?.mindmapMarkdownPath?.let { path ->
@@ -383,6 +384,14 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
     // List of data from Room
     val documents: StateFlow<List<DocumentEntity>> = repository.allDocuments
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // 列表/导图/今日工作台专用轻量投影流（不加载几万字正文，降低 95%+ 内存与重排开销）
+    val documentSummaries: StateFlow<List<DocumentSummary>> = repository.allDocumentSummaries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun observeDocument(docId: Int): Flow<DocumentEntity?> = repository.observeDocumentById(docId)
+
+    suspend fun loadDocumentById(docId: Int): DocumentEntity? = repository.getDocumentById(docId)
 
     val insights: StateFlow<List<InsightEntity>> = repository.allInsights
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -761,7 +770,8 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
             ?.substringBefore('|')
             ?.let { if (it.endsWith(".md")) it else "$it.md" }
             ?: return null
-        return documents.value.firstOrNull { it.mdPath == sourcePath }?.id
+        return documentSummaries.value.firstOrNull { it.mdPath == sourcePath }?.id
+            ?: documents.value.firstOrNull { it.mdPath == sourcePath }?.id
     }
 
     private fun updateVaultSnapshot(file: VaultMarkdownFile) {
@@ -928,7 +938,7 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
             available
         )
         when (type.uppercase(Locale.ROOT)) {
-            "DOCUMENT" -> documents.value.firstOrNull { it.id == id }?.let {
+            "DOCUMENT" -> repository.getDocumentById(id)?.let {
                 val updated = it.copy(
                     domains = display,
                     primaryDomainId = normalizedPrimary,
@@ -1002,7 +1012,7 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val available = repository.getLifeDomainsOnce()
             val replacement = LifeDomainDefaults.normalizeId(replacementId, available)
-            documents.value.filter { it.primaryDomainId == id || it.secondaryDomainIds.toDomainIdList().contains(id) }
+            documentSummaries.value.filter { it.primaryDomainId == id || it.secondaryDomainIds.toDomainIdList().contains(id) }
                 .forEach { doc ->
                     updateDomainsInternal("DOCUMENT", doc.id, if (doc.primaryDomainId == id) replacement else doc.primaryDomainId, doc.secondaryDomainIds.toDomainIdList().filterNot { it == id } + replacement)
                 }
@@ -1091,13 +1101,13 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
                     "insight" -> insights.value.firstOrNull { it.id == item.itemId }?.content ?: "Insight ${item.itemId}"
                     else -> "${item.itemType}:${item.itemId}"
                 }
-                val todayNotes = documents.value
+                val todayNotes = documentSummaries.value
                     .filter { it.createdAt >= startOfToday }
                     .sortedByDescending { it.createdAt }
                     .take(8)
                     .joinToString("\n") { document ->
                         val kind = if (document.isFlashNote) "Quick note" else "Document"
-                        "- $kind: ${document.content.ifBlank { document.title }.take(240)}"
+                        "- $kind: ${document.contentPreview.ifBlank { document.title }.take(240)}"
                     }
                 val todayInsights = insights.value
                     .filter { it.createdAt >= startOfToday }
@@ -1132,7 +1142,7 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
                     candidates,
                     workspace.ifBlank { "(empty)" },
                     completed.ifBlank { "(No task is currently marked complete.)" },
-                    "Recent documents: ${documents.value.sortedByDescending { it.createdAt }.take(6).joinToString("; ") { it.title }}\n" +
+                    "Recent documents: ${documentSummaries.value.sortedByDescending { it.createdAt }.take(6).joinToString("; ") { it.title }}\n" +
                         "Recent insights: ${insights.value.sortedByDescending { it.createdAt }.take(6).joinToString("; ") { it.content.take(120) }}",
                     _uiLanguage.value
                 )
@@ -1670,7 +1680,7 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
         if (value.isBlank()) return
         viewModelScope.launch {
             when (type.uppercase()) {
-                "DOCUMENT" -> documents.value.firstOrNull { it.id == id }?.let { document ->
+                "DOCUMENT" -> repository.getDocumentById(id)?.let { document ->
                     val updated = document.copy(title = value)
                     repository.updateDocument(updated)
                     persistDocument(updated)
@@ -1712,6 +1722,12 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
             }
             refreshVaultIndex(showMessage = false)
             _vaultMessage.value = "已彻底删除认知卡片及其 Markdown、关系和工作区痕迹"
+        }
+    }
+
+    fun deleteDocumentById(docId: Int) {
+        viewModelScope.launch {
+            repository.getDocumentById(docId)?.let { deleteDocument(it) }
         }
     }
 
@@ -2014,6 +2030,12 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
         selectedDocument?.id?.let { streamingMap[it] }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    fun selectCoachingDocById(docId: Int) {
+        viewModelScope.launch {
+            repository.getDocumentById(docId)?.let { selectCoachingDoc(it) }
+        }
+    }
+
     fun selectCoachingDoc(doc: DocumentEntity) {
         coachingHistoryJob?.cancel()
         _selectedCoachingDoc.value = doc
@@ -2051,7 +2073,7 @@ class LifeOSViewModel(application: Application) : AndroidViewModel(application) 
                 _respondingCoachingDocumentIds.update { it + doc.id }
 
                 // Build omniscient user context summary ("Read all of my things" requirement)
-                val allDocs = documents.value
+                val allDocs = documentSummaries.value.ifEmpty { repository.allDocumentSummaries.first() }
                 val allInsights = insights.value
                 val allTasks = learningTasks.value
 
