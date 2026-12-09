@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/libaijinb/LifeOS-Mentor?style=for-the-badge&color=0EA5E9&label=Release)](https://github.com/libaijinb/LifeOS-Mentor/releases/latest)
 [![APK Size](https://img.shields.io/badge/APK%20Size-8.96%20MB-10B981?style=for-the-badge)](#)
 [![Stack](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-7C83FD?style=for-the-badge)](#)
-[![Tests](https://img.shields.io/badge/Unit%20Tests-61%2F61%20Passing-34D399?style=for-the-badge)](#)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-63%2F63%20Passing-34D399?style=for-the-badge)](#)
 [![License](https://img.shields.io/github/license/libaijinb/LifeOS-Mentor?style=for-the-badge&color=475569)](LICENSE)
 
 **An 8.96 MB Native Android AI Personal Growth OS Built Around "Unity of Knowledge and Action"**  
@@ -49,7 +49,7 @@ Built in **100% native Kotlin & Jetpack Compose** with a custom **Ice-Mist Liqui
 | **AI Time-to-First-Token (TTFT)** | `~18s` (blocking wait) | **`< 1.0s`** (SSE streaming) | **`-94%`** |
 | **Background Task Survival on Tab Switch** | `0%` (aborted on dismiss) | **`100%`** (app-scoped L1 queue) | **Zero lost runs** |
 | **Offline Mindmap Anchor Coverage** | Cloud-dependent | **`100%`** (local Markmap + D3) | **Offline-first** |
-| **Automated Test Suite** | Manual spot checks | **`61 / 61` Passing** | **0 failures** |
+| **Automated Test Suite** | Manual spot checks | **`63 / 63` Passing** | **0 failures** |
 
 ---
 
@@ -76,7 +76,7 @@ Built in **100% native Kotlin & Jetpack Compose** with a custom **Ice-Mist Liqui
 ## Quick Start
 
 ### Option 1: Install Prebuilt APK (Recommended)
-1. Download **`LifeOS-Mentor-v1.1.0-arm64-fast.apk`** (`8.96 MB`) from [Releases](https://github.com/libaijinb/LifeOS-Mentor/releases/latest).
+1. Download **`LifeOS-Mentor-v1.1.1-arm64-fast.apk`** (`8.98 MB`) from [Releases](https://github.com/libaijinb/LifeOS-Mentor/releases/latest).
 2. Install on any Android device or emulator.
 3. Open **Settings** and add your **Gemini** or **OpenAI-compatible** API endpoint (DeepSeek, etc.). All offline features (Vault, Markmap, Review, Today Execution) work immediately without an API key.
 

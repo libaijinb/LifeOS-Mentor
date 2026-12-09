@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/libaijinb/LifeOS-Mentor?style=for-the-badge&color=0EA5E9&label=Release)](https://github.com/libaijinb/LifeOS-Mentor/releases/latest)
 [![APK Size](https://img.shields.io/badge/APK%20Size-8.96%20MB-10B981?style=for-the-badge)](#)
 [![Stack](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-7C83FD?style=for-the-badge)](#)
-[![Tests](https://img.shields.io/badge/Unit%20Tests-61%2F61%20Passing-34D399?style=for-the-badge)](#)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-63%2F63%20Passing-34D399?style=for-the-badge)](#)
 [![License](https://img.shields.io/github/license/libaijinb/LifeOS-Mentor?style=for-the-badge&color=475569)](LICENSE)
 
 **一个 8.96 MB 的原生 Android「知行合一」AI 个人成长操作系统**  
@@ -55,7 +55,7 @@
 | **AI 生成首字响应（TTFT）** | `~18s`（整段阻塞白屏等待） | **`< 1.0s`**（SSE 流式逐字输出） | **`-94%`** |
 | **切页 / 退后台任务存活率** | `0%`（页面关闭即中断重来） | **`100%`**（L1 全局队列后台落库） | **彻底不断连** |
 | **离线导图原文锚点覆盖** | 依赖联网 / 易漏节 | **`100%`**（本地引擎零网秒出） | **零网络依赖** |
-| **自动化质量保障** | 人工抽测 | **`61 / 61` 全绿**（单测 + UI 测试） | **0 失败 / 0 跳过** |
+| **自动化质量保障** | 人工抽测 | **`63 / 63` 全绿**（单测 + UI 测试） | **0 失败 / 0 跳过** |
 
 ### 2. 与传统笔记 / 通用 AI 工具横向对比
 
@@ -128,7 +128,7 @@ flowchart LR
 ## 快速开始
 
 ### 方式一：直接下载体验（推荐）
-1. 前往 [Releases 页面](https://github.com/libaijinb/LifeOS-Mentor/releases/latest) 下载最新的 **`LifeOS-Mentor-v1.1.0-arm64-fast.apk`**（仅 `8.96 MB`）。
+1. 前往 [Releases 页面](https://github.com/libaijinb/LifeOS-Mentor/releases/latest) 下载最新的 **`LifeOS-Mentor-v1.1.1-arm64-fast.apk`**（约 `8.98 MB`）。
 2. 在 Android 手机或模拟器上安装并打开。
 3. 前往右上角「设置」填入你自己的 **Gemini API Key** 或任意 **OpenAI 兼容接口**（如 DeepSeek、硅基流动等 `Base URL + Model + API Key`），即可开启全套 AI 闭环体验；不配置 Key 亦可免费离线使用本地知识库、Markmap 导图、复习页与行动打卡。
 
@@ -139,7 +139,7 @@ flowchart LR
 git clone https://github.com/libaijinb/LifeOS-Mentor.git
 cd LifeOS-Mentor
 
-# 运行全部 61 项单元测试与 Robolectric Compose UI 测试
+# 运行全部 63 项单元测试与 Robolectric Compose UI 测试
 .\gradlew.bat testDebugUnitTest --no-daemon
 
 # 构建 8.96 MB R8 极速体验版 APK
@@ -160,7 +160,7 @@ LifeOS-Mentor/
 │   ├── study/         # 离线文档解析（PDF/DOCX/MD）、Markmap 导图与暗黑复习页生成器
 │   ├── ui/            # 今日工作台、知识库/120Hz 导图、AI 导师流式对话、执行库与冰雾液态玻璃组件库
 │   └── viewmodel/     # 单向数据流 StateFlow 状态管理
-├── app/src/test/      # 61 项单元测试与 Robolectric UI 自动化回归测试
+├── app/src/test/      # 63 项单元测试与 Robolectric UI 自动化回归测试
 ├── assets/            # README 展示图与新版 v1.1 图标
 ├── docs/              # 模块架构设计文档（支持 Obsidian 原生 Mermaid 渲染）
 └── LICENSE            # MIT License
